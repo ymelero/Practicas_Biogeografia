@@ -1,0 +1,600 @@
+---
+title: "Análisis de datos de biogeografía: distribuciones de taxones"
+author: "Yolanda Melero & Eudald Pujol"
+format:
+  html:
+    toc: true
+    toc-location: left
+    toc-depth: 5
+    number-sections: true
+    theme: cosmo
+    code-fold: true
+    code-tools: true
+    self-contained: true   # opción 1
+execute:
+  echo: true
+  warning: false
+  message: false
+editor: 
+  markdown: 
+    wrap: 72
+---
+
+# Introducción
+
+¡Bienvenida/o a la clase de análisis de datos de biogeografía!
+
+En esta sesión vamos a trabajar con datos de ocurrencia de taxones,
+usando la base de datos GBIF, para explorar su distribución espacial y
+la riqueza de especies en relación a dos factores biogeográficos clave
+y, parcialmente correlacionados, la altitud y la latitud.
+
+El mismo objetivo tendréis que hacer para el trabajo en equipo,
+seleccionado un taxón y una especie típica del Cadí. Para ayudaros,
+iremos paso a paso, desde la extracción de datos y la exploración de los
+mapas hasta el análisis y la visualización de resultados.
+
+**El objetivo** de la clase es aprender a **relacionar las
+distribuciones** de los taxones **con variables biogeográficas**. Para
+ello, vamos a:
+
+-   Aprender a buscar registros de ocurrencia de taxones en GBIF.
+
+-   Filtrar datos por especie, país, año y categoría de conservación.
+
+-   Visualizar distribuciones geográficas con mapas.
+
+-   Relacionar observaciones con variables biogeográfics: Altitud,
+    Latitud
+
+-   Calcular riqueza de especies por celdas espaciales.
+
+-   Como extra, exploraremos la información de la Lista Roja de la UICN
+    y la distribución de los taxones categorizados.
+
+# Obtención de datos
+
+Usaremos el [GBIF](https://www.gbif.org/) para obtener datos sobre la
+presencia (ocurrencia) de especies en diferentes lugares del mundo. GBIF
+es una de las principales bases de datos globales de biodiversidad, y
+nos permite consultar millones de registros de ocurrencia.
+
+Primero veremos cómo contar registros de una especie concreta. Como
+ejemplo, vamos a usar la mariposa blanca de la col, *Pieris rapae*, ya
+conocida por algunos de vosotros.
+
+![](https://observation.org/media/photo/904258.jpg){fig-align="center"
+width="400"}
+
+*Pieris rapae*, blanquita de la col.
+
+Podéis ir probando con otra/s especies como, por ejemplo, la especie
+sistema de estudio de vuestro trabajo.
+
+```{r}
+#| results: false
+# Instala y carga los paquetes necesarios para el código
+# install.packages(c("rgbif", "CoordinateCleaner", "dplyr", "ggplot2"))
+# Cargar la librería mgcv si no está cargada
+#if (!requireNamespace("mgcv", quietly = TRUE)) { install.packages("mgcv")}
+library(rgbif)
+library(dplyr)
+library(ggplot2)
+library(tidyverse)
+library(mgcv)
+library(leaflet)
+library(sf)
+library(elevatr)
+```
+
+```{r}
+# Paso 1: Conteo de ocurrencias de una especie específica 
+# Aquí, contaremos cuántos registros existen para una especie dada en la base de datos de GBIF.
+# Ejemplo con la mariposa blanca de la col (Pieris rapae)
+occ_count(scientificName = "Pieris rapae") # Conteo total en GBIF
+occ_count(scientificName = "Pieris rapae", occurrenceStatus = "PRESENT") # Conteo de registros de presencia en GBIF. Debería ser el mismo que el total.
+```
+
+La primera función nos ha dado el número total de registros disponibles
+para esa especie. La segunda restringe el conteo a observaciones
+presentes (debería ser el mismo, pero evita errores).
+
+Si queremos hacer búsquedas más filtradas por país, año o taxón, podemos
+hacerlo:
+
+```{r}
+#| results: false
+# Paso 2: Búsqueda y filtrado de datos de ocurrencias
+# Ahora, vamos a buscar datos de ocurrencias para la especie "Pieris rapae" y también aplicaremos algunos filtros, como país y año.
+# Ejemplos de filtros: 
+# 1. Por país (España)
+# 2. Por país (España) y rango de años (1999-2023)
+occ_search(scientificName = "Pieris rapae", country = "ES")
+occ_search(scientificName = "Pieris rapae", country = "ES", year = "1999,2023")
+```
+
+Con esto podemos empezar a ver cómo cambia la cantidad de registros si
+limitamos la búsqueda a una región concreta.
+
+También podemos trabajar con un taxón superior, por ejemplo una familia
+o un orden. Para eso necesitamos primero obtener su identificador en
+GBIF: Podemos buscar taxones de cualquier rango utilizando el
+**taxonKey** de GBIF. El taxonKey es un **identificador único para cada
+taxón**, que podemos obtener a partir del nombre del taxón mediante la
+función name_backbone.
+
+En este caso usaremos como ejemplo Lepidoptera:
+
+```{r}
+# Paso 3: Obtención de datos por taxones (especie u otro)
+
+# 1) Averigua el identificador (taxonkey) del taxón de interés. Por ejemplo la familia Lepidoptera
+
+tax<-name_backbone(name="Lepidoptera", phylum = "Arthropoda") 
+```
+
+El identificativo (taxonKey) es una de las variables del objetvo al que
+hemos llamado "tax", concretamente: "tax\$usageKey". Una vez tenemos el
+identificativo, podemos contar cuántos registros hay con coordenadas.
+
+```{r}
+# 2) Cuenta las entradas con coordenadas.
+occ_count(taxonKey = tax$usageKey, occurrenceStatus = "PRESENT", hasCoordinate = TRUE) 
+
+```
+
+Ahora **extraemos los datos de presencia para usarlos después en tablas,
+mapas y análisis.**
+
+```{r}
+#| results: false
+# 4) Extrae los datos para su uso posterior. Sigue usando el taxon key encontrado!
+gbif_data <- occ_search(taxonKey = tax$usageKey, 
+                        occurrenceStatus = "PRESENT", 
+                        hasCoordinate = TRUE, 
+                        limit = 10000)
+list(unique(gbif_data$data$phylum))
+list(unique(gbif_data$data$family))
+
+
+# 5) Verifica cómo se organizan los datos (formato lista)
+names(gbif_data)  # Nombres de las listas
+str(gbif_data, max.level = 1) # estructura del objeto, puedes cambiar nivel profundidad.
+names(gbif_data$meta)  # Metadatos de la búsqueda
+# names(gbif_data$data)  # Tabla y variables
+
+# 6) Convierte la lista de datos en una tabla (base de datos) con la información que usaremos, descartando el resto:
+dat <- gbif_data$data[, c("acceptedScientificName", "species", "iucnRedListCategory",
+                          "decimalLongitude", "decimalLatitude", "individualCount", 
+                          "coordinateUncertaintyInMeters", "institutionCode", "references" )] 
+```
+
+## Ejercicio 1: Obtención y extracción de datos
+
+Extrae las observaciones de una especie concreta.
+
+Vamos a hacerlo con *Parnassius apollo*.
+
+```{r}
+#| echo: false
+#| results: false
+# Usa el taxonkey por ejemplo de "Parnassius apollo" 
+tax_sp <- name_backbone(name="Parnassius apollo ", phylum = "Arthropoda") 
+# Extrae los datos del GBIF
+gbif_data_sp <- occ_search(taxonKey = tax_sp$usageKey, 
+                        occurrenceStatus = "PRESENT", 
+                        hasCoordinate = TRUE, 
+                        limit = 10000)
+list(unique(gbif_data_sp$data$phylum))
+list(unique(gbif_data_sp$data$family))
+
+
+# Si tarda mucho podéis leerlo... preguntadnos cómo
+```
+
+```{r}
+# Pásalos a una tabla 
+dat_sp <- gbif_data_sp$data[, c("acceptedScientificName", "species", "iucnRedListCategory",
+                                "decimalLongitude", "decimalLatitude", "individualCount", "elevation", 
+                                "coordinateUncertaintyInMeters", "institutionCode", "references" )]
+```
+
+# Visualización de los datos
+
+Vamos a crear un primer mapa con todas las observaciones disponibles de
+la especie.
+
+Volvamos al la base de datos de Lepidopteros. Podemos hacer un mapa con
+todas las observaciones:
+
+```{r}
+wm <- borders("world", colour = "lightgrey", fill = "lightgrey")
+mapa10<-ggplot() +
+  coord_fixed() +
+  wm +
+  geom_point(data = dat_sp,
+             aes(x = decimalLongitude, y = decimalLatitude),
+             colour = "salmon",  # Color de los puntos
+             size = 0.5) +
+  theme_bw()
+mapa10
+
+# Alternativamente: 
+library(leaflet)
+mapa1<- leaflet(dat) %>% addTiles() %>% addCircleMarkers(~decimalLongitude, ~decimalLatitude, radius = 1, weight = 2, opacity = 0.5, fill = TRUE, fillOpacity = 0.2,color = "salmon") 
+mapa1
+```
+
+**PREGUNTA:** ¿Cómo se distribuyen los datos? Podeis hacer zoom en el
+mapa para sacar conclusiones visualmente?
+
+## Ejercicio 2: Visulización de la distribución
+
+Te toca!: Crea el mapa de distribución de la **especie** ! Responde a
+las **PREGUNTAS**: ¿Dónce se distribuye la especie? ¿Qué factores
+biogeográficos creéis que limitan su distribución?
+
+```{r}
+#| echo: false
+#| results: false
+mapa_sp<- leaflet(dat_sp) %>% addTiles() %>% addCircleMarkers(~decimalLongitude, ~decimalLatitude, radius = 1, weight = 2, opacity = 0.5, fill = TRUE, fillOpacity = 0.2,color = "salmon") 
+mapa_sp
+```
+
+# Análisis de relaciones espaciales: Presencia y altitud
+
+Siguiendo ejemplo de la *Parnassius apollo*. Vamos a ver la relación
+entre las observaciones y la altitud.
+
+**PREGUNTA:** ¿Qué relación esperaríais?
+
+Vamos a analizar si las observaciones se concentran en ciertas franjas
+altitudinales. Para ello primero convertimos los puntos a un objeto
+espacial y extraemos la elevación.
+
+```{r}
+# Paso 1: Extrae la elevación
+# ATENCION!! Si no of funciona simplemente cargar la base de datos
+#dat_elev_sp <-read.delim2("dat_elev_sp.txt", sep=";")
+
+#install.packages("rgeos", repos="http://R-Forge.R-project.org", type="source")
+require(rgeos)
+#install.packages("rgdal", repos="http://R-Forge.R-project.org", type="source")
+require(rgdal)
+library(elevatr)
+library(sf)
+
+# en EU: Convertir tu conjunto de datos a un objeto sf (objeto de datos espaciales creado con el paquete sf en R)
+dat_sp_sf <- st_as_sf(dat_sp, coords = c("decimalLongitude", "decimalLatitude"), crs = st_crs("+proj=longlat +datum=WGS84"))
+
+# Obtener datos de elevación para los puntos en Europa usando la fuente "aws"
+dat_elev_sp <- get_elev_point(dat_sp_sf, src = "aws", overwrite = TRUE)
+
+# quita las elevaciones <100 son errores:
+dat_elev_sp <-dat_elev_sp %>% filter(elevation >100)
+```
+
+Para facilitar el análisis, agrupamos las observaciones en franjas de 50
+metros y calculamos cuántas caen en cada banda.
+
+```{r}
+# Paso 2: Calcula el número de observaciones para cada franja de elevación de 50m (valor medio de la elevación en cada franja)
+observaciones_por_franja <- dat_elev_sp %>%
+  mutate(franja_elevacion = cut(elevation, breaks = seq(0, max(elevation) + 50, by = 50), labels = FALSE)) %>%
+  group_by(franja_elevacion) %>%
+  summarise(num_observaciones = n(),
+            valor_medio_franja = mean(elevation, na.rm = TRUE))
+```
+
+A simple vista podemos intentar ver si existe alguna tendencia clara con
+la altitud.
+
+```{r}
+# Paso 3: Crear el gráfico de puntos
+db_sp_plot<- ggplot(observaciones_por_franja, aes(x = valor_medio_franja, y = num_observaciones)) +
+  geom_point(size=3, alpha= 0.5, show.legend=F, color ="purple") +
+  labs(x = "Elevación", y = "Número de observaciones") +
+  theme_minimal() +
+  theme(axis.text.x = element_text(angle = 90, hjust = 1, size = 10)) +  # Rotar etiquetas del eje x para mejorar la legibilidad
+  scale_x_continuous(breaks = seq(0, max(observaciones_por_franja$valor_medio_franja), by = 100))  # Ajustar los cortes en el eje X
+
+db_sp_plot
+```
+
+**PREGUNTAS:** ¿Cómo se distribuye su presencia en relación a la
+altitud?, ¿Podemos intentar hacer un lineal modelo Y \~ X?
+
+```{r}
+db_sp_plot + geom_smooth(method = "gam", formula = y ~ s(x))   # Ajustar modelo GAM
+modelo_gam <- gam(num_observaciones~ s(franja_elevacion), data = observaciones_por_franja,  family = poisson())
+summary(modelo_gam) # un poco difíciles ¿verdad?
+```
+
+Puedes separar las dos tendencias claras y hacer modelos lineales para
+cada una de ellas
+
+```{r}
+observaciones_por_franja1 <- observaciones_por_franja %>% filter(valor_medio_franja <= 1950)
+modelo_lm1<- glm(num_observaciones~ franja_elevacion, data = observaciones_por_franja1,  family = poisson())
+summary(modelo_lm1)
+```
+
+## Ejercicio 3: Analiza las tendencias altitudinales
+
+Analiza la pendiente y la significancia de las observaciones en
+altitudes \> 1950m
+
+```{r}
+#| echo: false
+#observaciones_por_franja2 <- 
+#modelo_lm2<- 
+#summary(modelo_lm2)
+```
+
+¿Cuál sería el mejor modelo?
+
+```{r}
+# opcion quadrática: la cantidad de observaciones se puede explicar con una simple parábola:
+modelo_lmQ<- glm(num_observaciones~ franja_elevacion + I(franja_elevacion^2), 
+                 data = observaciones_por_franja,  family = poisson())
+summary(modelo_lmQ)
+
+plot(data=observaciones_por_franja, num_observaciones ~ valor_medio_franja)
+prediccio_quad <- predict(modelo_lmQ, newdata = observaciones_por_franja, type = "response")
+lines(prediccio_quad ~ observaciones_por_franja$valor_medio_franja)
+
+
+# opción cúbica: añade un plus de complejidad más
+modelo_lmT<- glm(num_observaciones~ franja_elevacion + I(franja_elevacion^2) + 
+                   I(franja_elevacion^3), 
+                 data = observaciones_por_franja,  family = poisson())
+summary(modelo_lmT)
+
+plot(data=observaciones_por_franja, num_observaciones ~ valor_medio_franja)
+prediccio_quad <- predict(modelo_lmT, newdata = observaciones_por_franja, type = "response")
+lines(prediccio_quad ~ observaciones_por_franja$valor_medio_franja)
+
+# cuál es el modelo de entre los tres que es más bueno en el equilibrio entre simplicidad y
+# capacidad de explicar los datos?
+AIC(modelo_gam, modelo_lmQ, modelo_lmT)
+```
+
+# Análisis de relaciones espaciales 2: Riqueza de especies y latitud
+
+La riqueza de especies de los taxones también viene delimitada por
+factores bióticos (intrínsecos e extrínsecos) y abióticos. En general,
+existe una mayor diversidad y RS en franjas latitudinales bajas, pero el
+patrón varía en con los taxones.
+
+Vamos a analizar la relación de la RS de nuestro taxón de interés
+(Lepidoptera) en relación a la laitud.
+
+Primero calcularemos la RS, para ello haremos primero franjas
+latitudinales-longitudinales, para de alguna forma "rasterizar los
+datos".
+
+Se puede hacer con paquetes de RSIG pero nosotros lo vamos a hacer más
+simple
+
+```{r}
+dat <- dat %>%
+  mutate(latitud_franja = round(decimalLatitude / 5) * 5,
+         longitud_franja = round(decimalLongitude / 5) * 5)
+
+riqueza_especies <- dat %>%
+  group_by(latitud_franja, longitud_franja) %>%
+  summarise(riqueza = n_distinct(acceptedScientificName))
+
+print(riqueza_especies)
+```
+
+Ahora podemos visualiza los datos de R, creando un mapa sencillo que
+muestre la riqueza de especies por franjas latitudinales
+
+```{r}
+# Create the plot showing species richness with a color gradient
+ggplot() +
+  coord_fixed() +
+  wm +
+  geom_point(data = riqueza_especies, aes(x = longitud_franja, y = latitud_franja, color = riqueza), size = 4) +
+  scale_color_gradient(low = "lightblue", high = "red", name = "Species Richness") +
+  labs(title = "Worldwide Species Richness", x = "Longitude", y = "Latitude") +
+  theme_bw() +
+  theme(plot.title = element_text(hjust = 0.5, size = 16, face = "bold"),
+        axis.title = element_text(size = 14))
+
+# Crear el mapa con Leaflet 
+color_palette <- colorNumeric(palette = c("lightblue", "red"), domain = riqueza_especies$riqueza)
+mapa_riqueza_especies <- leaflet(data = riqueza_especies) %>%
+  addTiles() %>%
+  addCircleMarkers(
+    ~longitud_franja, ~latitud_franja, 
+    radius = ~sqrt(riqueza) * 2, # Ajustar el radio en función de la riqueza de especies 
+    weight = 2, 
+    opacity = 0.5, 
+    fill = TRUE, 
+    fillOpacity = 0.5,
+    color = ~color_palette(riqueza),  # Color del borde del círculo
+    fillColor = ~color_palette(riqueza)  # Utilizar la paleta de colores
+  )
+
+# Mostrar el mapa
+mapa_riqueza_especies %>%
+  addLegend(
+    position = "bottomright",  # Posición de la leyenda en el mapa
+    colors = c("lightblue", "red"),  # Colores utilizados en la paleta
+    labels = c("Low", "High"),  # Etiquetas para los valores extremos
+    title = "Species Richness"  # Título de la leyenda
+  )
+```
+
+**PREGUNTAS**:¿Hay relación entre ls RS y la latitud?, ¿Qué patrón
+esperaríamos?
+
+Podemos observar las relaciones espaciales entre Riqueza de especies y
+latitud
+
+```{r}
+plot_rs1<-ggplot(riqueza_especies, aes(x = latitud_franja, y = riqueza)) +
+  geom_point(shape = 16, color = "salmon", size =3, alpha = 0.7) +
+  labs(x = "Latitude", y = "Species number") +
+  theme_minimal() 
+plot_rs1
+
+# Usando latitud absoluta
+plot_rs2<-ggplot(riqueza_especies, aes(x = abs(latitud_franja), y = riqueza)) +
+  geom_point(shape = 16, color = "salmon", size =3, alpha = 0.7) +
+  labs(x = "Latitude", y = "Species number") +
+  theme_minimal() 
+
+plot_rs1
+plot_rs2
+```
+
+### Ejercicio 4: Analiza RS versus franja latitudinal usando un modelo gam
+
+```{r}
+#| echo: false
+modelo_gam <- gam(riqueza ~ s(latitud_franja), data = riqueza_especies, family=poisson())
+# Resumen del modelo GAM
+summary(modelo_gam)
+```
+
+Una vez lo tengas hecho, crear el gráfico con modelo GAM
+
+```{r}
+plot_rs1 +  geom_smooth(method = "gam", formula = y ~ s(x), family=poisson())
+```
+
+**PREGUNTAS**: ¿Cómo interpretáis y explicáis los resultados?, ¿Qué
+haríais si vuestro taxón tiene una relación lineal?
+
+```{r}
+plot_rs1 + geom_smooth(method = "glm", formula = y ~ x, method.args = list(family = poisson), se = T)   # si la relación lineal podéis hacerlo así
+```
+
+# Análisis de relaciones espaciales 3: Riqueza de especies y elevación
+
+Del mismo modo que la RS está generalmente relacionada con la laitud,
+para muchos taxones también está relacionada con la altitud. De hecho,
+el efecto de ambos suele ser similar porque hay cierta correlación, de
+forma que ambas presenten algunas condiciones ambientales similares (ej.
+gradientes de temperatura).
+
+Comprobemos qué ocurre con la RS del ejemplo en relación a la elevación.
+Para ello, primero hemos de extraer los datos de elevación
+correspondientes a cada uno de las coordenadas de todas las
+observaciones del taxón.
+
+```{r}
+#Si no te funciona léelo:
+#dat_elev_all <- read.delim("DATA/dat_elevation_all.txt", sep=";")
+
+# Necesiatmos convertir tu conjunto de datos a un objeto sf
+library(sf)
+library(elevatr)
+dat_sf <- st_as_sf(dat, coords = c("decimalLongitude", "decimalLatitude"), crs = st_crs("+proj=longlat +datum=WGS84"))
+
+# Obtener datos de elevación para los puntos usando la fuente "aws"
+dat_elev_all <- get_elev_point(dat_sf, src = "aws")
+```
+
+Calcula la riqueza de especies del Lepidópteros en relación a la altitud
+(haremos franjas de 50 en 50m para rasterizar, podéis cambiarla para
+vuestro taxón de estudio)
+
+```{r}
+riqueza_especies2 <- dat_elev_all %>%
+  mutate(franja_elevacion = cut(elevation, breaks = seq(0, max(elevation) + 50, by = 50), labels = FALSE)) %>%
+  group_by(franja_elevacion) %>%
+  summarise(riqueza = n_distinct(acceptedScientificName), 
+            valor_medio_franja = mean(elevation, na.rm = TRUE))
+```
+
+Observa el resultado:
+
+```{r}
+plot_rs2 <-ggplot(riqueza_especies2, aes(x = valor_medio_franja, y = riqueza, color ="salmon")) +
+  geom_point(size=2, show.legend=F) +
+  labs(x = "Elevación", y = "Riqueza de especies") +
+  theme_minimal() +
+  theme(axis.text.x = element_text(angle = 90, hjust = 1))  # Rotar etiquetas del eje x para mejorar la legibilidad
+plot_rs2
+```
+
+**PREGUNTA**: ¿Cómo esperáis que se distribuya la RS su presencia en
+relación a la altitud?
+
+```{r}
+#| echo: false
+#| results: false
+# Crear el gráfico con modelo lm
+plot_rs2 + geom_smooth(method = "glm", formula = y ~ x, method.args = list(family = poisson(link = "log")), se = TRUE, show.legend = FALSE,alpha = .25, color = "darkgrey")
+```
+
+**PREGUNTA**: ¿Dónde está la max RS de lepidópteros en relación a la
+altitud?
+
+# EXTRA: Análisis espacial de la distribución de categorias IUCN
+
+Vamos a explorar otras posibilidades con los datos del gbif. Se puede
+extraer info por variables (columnas). De las bases de datos de los
+taxones se puede obtener información variada. Por ejemplo, puedes contar
+el número de observaciones en por ej de especies Near Endangered por la
+IUCN del subconjunto extraído
+
+¿Cuántas observaciones en categoría endangered?
+
+```{r}
+num_observaciones_cr <-  dat %>%
+  filter(iucnRedListCategory == "EN") %>% 
+  nrow()
+```
+
+Puedes visualizar las categorías:
+
+```{r}
+#Crear una paleta de colores para cada categoría de la Lista Roja de la UICN (en ingles!)
+colores_iucn <- c("CR" = "red", "EN" = "orange", "VU" = "yellow", "NT" = "blue", "LC" = "green")
+# Crear el gráfico de dispersión con colores según la categoría de la Lista Roja de la UICN
+ggplot() +
+  coord_fixed() +
+  wm +
+  geom_point(data = dat[!is.na(dat$iucnRedListCategory), ],
+             aes(x = decimalLongitude, y = decimalLatitude, color = iucnRedListCategory),
+             size = 1) +
+  scale_color_manual(values = colores_iucn) +  # Asignar los colores según la paleta definida anteriormente
+  theme_bw()
+
+# Mapa altenativo:
+# Calcula el número de observaciones por categoría del IUCN Red List
+observaciones_por_categoria <- table(dat$iucnRedListCategory)
+
+color_iucn <- ifelse(dat$iucnRedListCategory == "CR", "red",
+                     ifelse(dat$iucnRedListCategory == "EN", "purple",
+                            ifelse(dat$iucnRedListCategory == "NE", "orange",
+                                   ifelse(dat$iucnRedListCategory == "VU", "yellow",
+                                          ifelse(dat$iucnRedListCategory == "NT", "blue",
+                                                 ifelse(dat$iucnRedListCategory == "LC", "green", "gray"))))))
+
+map_leaflet <- leaflet(data = dat) %>%
+  addTiles() %>%
+  addCircleMarkers(
+    ~decimalLongitude, ~decimalLatitude,
+    radius = ~log10(observaciones_por_categoria[as.character(iucnRedListCategory)]),
+    weight = 2,
+    opacity = 0.5,
+    fill = TRUE,
+    fillOpacity = 0.5,
+    color = ~color_iucn,
+    fillColor = ~color_iucn
+  )
+
+map_leaflet %>%
+  addLegend(
+    position = "bottomright",
+    colors = c("red", "purple", "orange", "yellow", "blue", "green"),
+    labels = c("CR", "EN", "NE", "VU", "NT", "LC"),
+    title = "IUCN Red List Category"
+  )
+```
